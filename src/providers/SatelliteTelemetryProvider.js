@@ -134,15 +134,81 @@ export default class SatelliteTelemetryProvider {
   }
 
   /**
-   * Request historical telemetry (not implemented in this basic version)
+   * Request historical telemetry
    * @param {Object} domainObject - OpenMCT domain object
    * @param {Object} options - Request options (start, end, strategy, etc.)
    * @returns {Promise<Array>}
    */
   request(domainObject, options) {
-    // For this tracer bullet, we'll just return empty history
-    // In a real implementation, this would query a database
-    return Promise.resolve([]);
+    const satelliteId = domainObject.identifier.key;
+    const start = options.start || Date.now() - 900000; // Default: 15 minutes ago
+    const end = options.end || Date.now();
+
+    // Generate historical data points (1 per second)
+    const interval = 1000; // 1 second
+    const numPoints = Math.floor((end - start) / interval);
+    const historicalData = [];
+
+    // Initialize starting position for this satellite if not exists
+    if (!this.satelliteData.has(satelliteId)) {
+      this.satelliteData.set(satelliteId, {
+        lat: 0,
+        lon: 0,
+        alt: 400000, // 400km altitude (LEO)
+        startTime: Date.now()
+      });
+    }
+
+    const currentPosition = this.satelliteData.get(satelliteId);
+
+    // Calculate starting longitude based on time offset
+    // Satellite moves 1.5 degrees per second
+    const timeOffset = (start - Date.now()) / 1000; // seconds in the past
+    let startLon = currentPosition.lon + (timeOffset * 1.5);
+
+    // Wrap longitude at ±180
+    while (startLon > 180) startLon -= 360;
+    while (startLon < -180) startLon += 360;
+
+    // Generate historical telemetry points with inclined orbit
+    for (let i = 0; i < numPoints; i++) {
+      const timestamp = start + (i * interval);
+      let lon = startLon + (i * 1.5);
+
+      // Wrap longitude
+      while (lon > 180) lon -= 360;
+      while (lon < -180) lon += 360;
+
+      // Calculate inclined orbit latitude using sine wave
+      const timeInSeconds = (timestamp - currentPosition.startTime) / 1000;
+      const orbitPhase = (timeInSeconds / 90) * 2 * Math.PI; // 90 second period
+      const lat = Math.sin(orbitPhase) * 45; // Oscillate between +45° and -45°
+
+      historicalData.push({
+        timestamp: timestamp,
+        id: satelliteId,
+        'position.latitude': lat,
+        'position.longitude': lon,
+        'position.altitude': currentPosition.alt
+      });
+    }
+
+    console.log(`SatelliteTelemetryProvider: Generated ${historicalData.length} historical points for ${satelliteId}`);
+    console.log(`SatelliteTelemetryProvider: First point:`, {
+      timestamp: historicalData[0].timestamp,
+      timestampISO: new Date(historicalData[0].timestamp).toISOString(),
+      lat: historicalData[0]['position.latitude'],
+      lon: historicalData[0]['position.longitude'],
+      alt: historicalData[0]['position.altitude']
+    });
+    console.log(`SatelliteTelemetryProvider: Last point:`, {
+      timestamp: historicalData[historicalData.length - 1].timestamp,
+      timestampISO: new Date(historicalData[historicalData.length - 1].timestamp).toISOString(),
+      lat: historicalData[historicalData.length - 1]['position.latitude'],
+      lon: historicalData[historicalData.length - 1]['position.longitude'],
+      alt: historicalData[historicalData.length - 1]['position.altitude']
+    });
+    return Promise.resolve(historicalData);
   }
 
   /**
@@ -155,7 +221,8 @@ export default class SatelliteTelemetryProvider {
       this.satelliteData.set(satelliteId, {
         lat: 0,
         lon: 0,
-        alt: 400000 // 400km altitude (LEO)
+        alt: 400000, // 400km altitude (LEO)
+        startTime: Date.now() // Track when we started for sine wave calculation
       });
     }
 
@@ -189,6 +256,7 @@ export default class SatelliteTelemetryProvider {
    */
   generateTelemetryPoint(satelliteId) {
     const position = this.satelliteData.get(satelliteId);
+    const now = Date.now();
 
     // Update longitude (simulate orbital motion)
     position.lon += 1.5; // 1.5 degrees per second
@@ -198,11 +266,17 @@ export default class SatelliteTelemetryProvider {
       position.lon -= 360;
     }
 
+    // Calculate inclined orbit latitude using sine wave
+    // Complete one full north-south cycle every 90 seconds (orbital period simulation)
+    const timeInSeconds = (now - position.startTime) / 1000;
+    const orbitPhase = (timeInSeconds / 90) * 2 * Math.PI; // 90 second period
+    const lat = Math.sin(orbitPhase) * 45; // Oscillate between +45° and -45°
+
     // Create telemetry point following OpenMCT conventions
     return {
-      timestamp: Date.now(),
+      timestamp: now,
       id: satelliteId,
-      'position.latitude': position.lat,
+      'position.latitude': lat,
       'position.longitude': position.lon,
       'position.altitude': position.alt
     };
